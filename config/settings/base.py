@@ -3,6 +3,7 @@ from dotenv import load_dotenv
 import os
 import logging.config
 import warnings
+from datetime import timedelta
 
 # ---------------------------------------------------------------------------
 # Load environment variables
@@ -21,34 +22,64 @@ if DEBUG and "*" in ALLOWED_HOSTS:
     warnings.warn("⚠️ Warning: ALLOWED_HOSTS includes '*', not recommended for production.")
 
 # ---------------------------------------------------------------------------
-# Applications
+# Applications - django-tenants Configuration
 # ---------------------------------------------------------------------------
-DJANGO_APPS = [
-    "django.contrib.admin",
-    "django.contrib.auth",
+# SHARED_APPS: Apps that exist in the public schema (shared across all tenants)
+# SHARED_APPS = [
+#     "django_tenants",  # MUST be first
+#     "django.contrib.contenttypes",
+#     "django.contrib.sessions",
+#     "django.contrib.messages",
+#     "django.contrib.staticfiles",
+    
+#     # Third-party apps (shared)
+#     "rest_framework",
+#     "corsheaders",
+#     "drf_spectacular",
+#     "drf_spectacular_sidecar",
+#     "apps.users",
+    
+#     # Local apps (shared - accessible across all tenants)
+#     "apps.core",  # BaseModel, EHRSystem, Role (shared across all tenants)
+#     "apps.organizations",  # Organization (Tenant), Domain, SubscriptionPlan, Subscription
+# ]
+
+# # TENANT_APPS: Apps that exist in each tenant's schema (tenant-specific data)
+# TENANT_APPS = [
+#     "django.contrib.admin",
+#     "django.contrib.contenttypes",
+#     "django.contrib.auth",
+    
+#     # Local apps (tenant-specific)
+#     "apps.users",  # Users belong to specific tenants (Role FK handled via connection)
+#     "apps.onboarding",  # Onboarding is tenant-specific
+#     # Add tenant-specific apps here:
+#     # "apps.patients",  # Will be added later
+#     # "apps.appointments",  # Will be added later
+# ]
+SHARED_APPS = [
+    "django_tenants",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "apps.core",
+    "apps.organizations",
+]
+TENANT_APPS = [
+    "django.contrib.auth",
+    "django.contrib.admin",
+    "apps.users",
+    "apps.onboarding",
 ]
 
-THIRD_PARTY_APPS = [
-    "rest_framework",
-    "corsheaders",
-    "drf_spectacular",
-    "drf_spectacular_sidecar",
-]
-
-LOCAL_APPS = [
-    # "your_app_name",
-]
-
-INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
+INSTALLED_APPS = list(SHARED_APPS) + [app for app in TENANT_APPS if app not in SHARED_APPS]
 
 # ---------------------------------------------------------------------------
-# Middleware
+# Middleware - django-tenants Configuration
 # ---------------------------------------------------------------------------
 MIDDLEWARE = [
+    "django_tenants.middleware.main.TenantMainMiddleware",  # MUST be first - handles tenant routing
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",
@@ -83,22 +114,62 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 # ---------------------------------------------------------------------------
-# Database (PostgreSQL)
+# Database (PostgreSQL) - Schema-Based Multi-Tenancy with django-tenants
 # ---------------------------------------------------------------------------
+# Using schema-based isolation: each tenant has its own PostgreSQL schema
+# Complete database-level isolation for security and compliance
+
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.postgresql",
+        "ENGINE": "django_tenants.postgresql_backend",  # Special engine for schema-based multi-tenancy
         "NAME": os.getenv("POSTGRES_DB"),
         "USER": os.getenv("POSTGRES_USER"),
         "PASSWORD": os.getenv("POSTGRES_PASSWORD"),
         "HOST": os.getenv("POSTGRES_HOST", "localhost"),
         "PORT": os.getenv("POSTGRES_PORT", "5432"),
+        # Connection settings for multi-tenant applications
+        "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", 600)),  # Connection pooling: reuse connections for 10 minutes
+        "OPTIONS": {
+            # Connection timeout
+            "connect_timeout": 10,
+            # Application name for database monitoring
+            "application_name": "instant_auth_backend",
+        },
     }
 }
 
 # Fail early if DB not configured
 if not DATABASES["default"]["NAME"]:
     raise ValueError("❌ POSTGRES_DB not set in environment")
+
+# Database router for django-tenants
+DATABASE_ROUTERS = (
+    "django_tenants.routers.TenantSyncRouter",
+)
+
+
+AUTH_USER_MODEL = 'users.User'
+
+# ---------------------------------------------------------------------------
+# django-tenants Configuration
+# ---------------------------------------------------------------------------
+# Schema-based multi-tenancy: Each tenant has its own PostgreSQL schema
+# Tenant identification: Via domain/subdomain or custom header
+
+# Tenant model (stored in public schema)
+TENANT_MODEL = "organizations.Organization"
+
+# Domain model for tenant routing
+TENANT_DOMAIN_MODEL = "organizations.Domain"
+
+# Show public schema in admin (for managing tenants)
+SHOW_PUBLIC_IF_NO_TENANT_FOUND = True
+
+# Schema search path (django-tenants uses this)
+PG_EXTRA_SEARCH_PATHS = ["extensions"]  # Optional: for PostgreSQL extensions
+
+# URL configuration for public schema (for accessing admin without tenant)
+PUBLIC_SCHEMA_URLCONF = 'config.urls'
 
 # ---------------------------------------------------------------------------
 # Password validation
@@ -134,14 +205,37 @@ REST_FRAMEWORK = {
 }
 
 # ---------------------------------------------------------------------------
+# Simple JWT Settings
+# ---------------------------------------------------------------------------
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
+    # Custom token claim key for organization_id (will be added to token payload)
+    "ORGANIZATION_ID_CLAIM": "organization_id",
+    # Note: Custom serializer to include organization_id will be implemented in apps/users/serializers.py
+    # "TOKEN_OBTAIN_SERIALIZER": "apps.users.serializers.CustomTokenObtainPairSerializer",
+}
+
+# ---------------------------------------------------------------------------
 # DRF Spectacular Settings
 # ---------------------------------------------------------------------------
 SPECTACULAR_SETTINGS = {
-    'TITLE': 'DRF Starter API',
-    'DESCRIPTION': 'API documentation for DRF Starter backend.',
+    'TITLE': 'Instant Auth API',
+    'DESCRIPTION': 'Multi-tenant healthcare management system API.',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
 }
+
+# ---------------------------------------------------------------------------
+# Django Admin Customization for Multi-Tenancy
+# ---------------------------------------------------------------------------
+# Admin site header and title customization
+ADMIN_SITE_HEADER = "Instant Auth Admin"
+ADMIN_SITE_TITLE = "Instant Auth Administration"
+ADMIN_INDEX_TITLE = "Welcome to Instant Auth Administration"
 
 # ---------------------------------------------------------------------------
 # CORS Settings

@@ -23,7 +23,10 @@ done
 echo "✅ Database is ready!"
 
 echo "Applying database migrations..."
-python manage.py migrate --noinput
+# django-tenants: migrate shared schema first
+python manage.py migrate_schemas --shared --noinput
+# Then migrate tenant schemas (will be applied when tenants are created)
+echo "✅ Shared schema migrations completed!"
 
 # Collect static only in production
 if [ "$DJANGO_SETTINGS_MODULE" = "config.settings.production" ]; then

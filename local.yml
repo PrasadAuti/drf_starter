@@ -6,6 +6,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: be_app_local
+    entrypoint: [""]
     command: python manage.py runserver 0.0.0.0:8000
     ports:
       - "8000:8000"

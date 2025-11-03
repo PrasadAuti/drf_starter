@@ -1,5 +1,5 @@
 [project]
-name = "instantauth-be"
+name = "drf_starter"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "celery[redis]>=5.5.3",
     "django>=5.2.7",
+    "django-tenants>=3.7.0",
     "django-cors-headers>=4.9.0",
     "djangorestframework>=3.16.1",
     "djangorestframework-simplejwt>=5.5.1",
